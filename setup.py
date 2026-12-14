@@ -663,7 +663,9 @@ def awscrt_ext():
             libraries = [':lib{}.a'.format(x) for x in libraries]
 
         # OpenBSD doesn't have librt; functions are found in libc instead.
-        if not sys.platform.startswith('openbsd'):
+        # Haiku has no librt either; the functions live in libroot (the C
+        # library), so linking -lrt fails with "cannot find -lrt". (Haiku #1190)
+        if not sys.platform.startswith('openbsd') and not sys.platform.startswith('haiku'):
             libraries += ['rt']
 
         # OpenBSD 7.4+ defaults to linking with --execute-only, which is bad for AWS-LC.
