@@ -3,7 +3,7 @@
 	url = https://github.com/awslabs/aws-c-common.git
 [submodule "aws-common-runtime/aws-c-io"]
 	path = crt/aws-c-io
-	url = https://github.com/awslabs/aws-c-io.git
+	url = https://github.com/felipedbene/aws-c-io.git
 [submodule "aws-common-runtime/aws-c-mqtt"]
 	path = crt/aws-c-mqtt
 	url = https://github.com/awslabs/aws-c-mqtt.git
