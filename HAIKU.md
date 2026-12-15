@@ -8,10 +8,19 @@ its CRT S3 transfer client. It runs on
 Same convention as the SSM agent fork (`felipedbene/amazon-ssm-agent`) and the
 aws-c-io fork (`felipedbene/aws-c-io`).
 
-- **Branch `haiku/build-poll`** (current pin): everything on `haiku/build`, with
+- **Branch `haiku/build-poll-wakeups`** (current pin): `haiku/build-poll` with
+  the `crt/aws-c-io` submodule advanced from `haiku/poll-event-loop`
+  (`c7ad2fe`) to `haiku/poll-reduce-wakeups` (`be485e4`), which drops idle
+  `POLLOUT` interest on the level-triggered poll() backend so a download no
+  longer busy-spins the event loop. This is the backend the DeBeOS `aws_cli`
+  hpkg `2.44.0-3` pins and defaults to (Haiku-Graviton #1203). The only
+  difference from `haiku/build-poll` is the `crt/aws-c-io` submodule sha.
+- **Branch `haiku/build-poll`**: everything on `haiku/build`, with
   the `crt/aws-c-io` submodule advanced to the `poll()` event-loop backend
-  (`haiku/poll-event-loop`), which makes the CRT S3 transfer client work on
-  Haiku. This is the backend the DeBeOS `aws_cli` hpkg now pins and defaults to.
+  (`haiku/poll-event-loop`, `c7ad2fe`), which makes the CRT S3 transfer client
+  work on Haiku. This is the backend the DeBeOS `aws_cli` hpkg `2.44.0-2` pins;
+  `haiku/build-poll-wakeups` supersedes it as the pin but this branch is left
+  in place because the shipped `-2` hpkg still references it.
 - **Branch `haiku/build`**: the minimal set of changes that let `awscrt` compile
   and import on Haiku, one commit per concern, each linking
   [Haiku-Graviton](https://github.com/felipedbene/Haiku-Graviton) issue #1190.
@@ -28,21 +37,26 @@ aws-c-io fork (`felipedbene/aws-c-io`).
    Guard the `rt` library the same way OpenBSD already is.
 
 2. **`crt/aws-c-io` submodule** — repointed from `awslabs/aws-c-io` to
-   `felipedbene/aws-c-io`. On `haiku/build-poll` it is pinned to branch
-   `haiku/poll-event-loop`
-   **`c7ad2fe1baa0b0fae57cfe15e36b947c5d59b2a4`**, which adds a level-triggered
-   `source/haiku/poll_event_loop.c` backend, selects it from the CMake `Haiku`
-   platform branch (the kqueue backend is now behind
-   `-DAWS_HAIKU_USE_KQUEUE=ON`), and enables the POSIX socket implementation
-   under `AWS_ENABLE_POLL`. That fork is pinned off upstream aws-c-io
-   `250131216fd52930cee06f15d52463ca96d017cd`, the exact submodule sha upstream
-   `main` vendored. The earlier `haiku/event-loop`
+   `felipedbene/aws-c-io`. On `haiku/build-poll-wakeups` (the current pin) it is
+   pinned to branch `haiku/poll-reduce-wakeups`
+   **`be485e439e4cef136c093e2a92e7dd01a893a0cd`**, which builds on the
+   level-triggered `source/haiku/poll_event_loop.c` backend and adds an optional
+   `update_io_event_subscription` event-loop hook (implemented only by the
+   poll() backend, a no-op on epoll/kqueue/iocp) so the POSIX socket withdraws
+   `WRITABLE`/`POLLOUT` interest whenever its write queue is empty and restores
+   it on EAGAIN. On the earlier `haiku/build-poll` the pin was
+   `haiku/poll-event-loop` **`c7ad2fe1baa0b0fae57cfe15e36b947c5d59b2a4`**, which
+   adds the level-triggered backend, selects it from the CMake `Haiku` platform
+   branch (the kqueue backend is now behind `-DAWS_HAIKU_USE_KQUEUE=ON`), and
+   enables the POSIX socket implementation under `AWS_ENABLE_POLL`. That fork is
+   pinned off upstream aws-c-io `250131216fd52930cee06f15d52463ca96d017cd`, the
+   exact submodule sha upstream `main` vendored. The earlier `haiku/event-loop`
    (`cfc028578616bed2280b62de0435f4b8a73bd8ed`) kqueue backend built but did not
    drive Haiku sockets; it is superseded. Every other CRT submodule stays at its
    upstream pin.
 
 Nothing else in this repository differs from upstream:
-`git diff df2820b6..haiku/build-poll`.
+`git diff df2820b6..haiku/build-poll-wakeups`.
 
 ## Status (Haiku-Graviton #1190, #1203)
 
@@ -55,6 +69,15 @@ package therefore **defaults to `preferred_transfer_client=crt`**; classic
 remains available as a documented fallback knob. The level-triggered poll
 backend removes the dependence on `EV_CLEAR`/`EV_RECEIPT`/`kevent.data` that
 defeated the kqueue backend.
+
+On `haiku/build-poll-wakeups` (`crt/aws-c-io@be485e4`) the download POLLOUT
+busy-spin is removed: on a 2 GiB download (conc=10, same-launcher A/B swapping
+only `_awscrt.abi3.so`) poll() calls drop from 5,624,534 to 13,216, system CPU
+from 54.7 s to 2.7 s, and wall-clock from 61.2 s to 43.8 s; 500×128 KiB
+up/down improves 4.31/5.15 s → 2.92/4.00 s. Correctness held (2 GiB, 96 MiB
+multipart, and 500-object round-trips byte-identical). A residual large-download
+throughput gap to classic (~44 s vs ~37 s) is outside the event loop. This is
+the backend `aws_cli-2.44.0-3` pins (Haiku-Graviton #1203).
 
 ## Build (on a DeBeOS arm64 box)
 
@@ -72,7 +95,7 @@ to dodge aws-lc's `-Werror=sign-compare` at `crypto/bio/dgram.c:271`:
 ```sh
 export HOME=/boot/home            # empty under SSM; must be set
 export CC=gcc CXX=g++ AWS_CRT_BUILD_USE_SYSTEM_LIBCRYPTO=1
-git clone --branch haiku/build-poll --recurse-submodules \
+git clone --branch haiku/build-poll-wakeups --recurse-submodules \
     https://github.com/felipedbene/aws-crt-python
 cd aws-crt-python
 python3.14 -m venv venv && . venv/bin/activate
