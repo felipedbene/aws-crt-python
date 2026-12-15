@@ -8,9 +8,15 @@ its CRT S3 transfer client. It runs on
 Same convention as the SSM agent fork (`felipedbene/amazon-ssm-agent`) and the
 aws-c-io fork (`felipedbene/aws-c-io`).
 
+- **Branch `haiku/build-poll`** (current pin): everything on `haiku/build`, with
+  the `crt/aws-c-io` submodule advanced to the `poll()` event-loop backend
+  (`haiku/poll-event-loop`), which makes the CRT S3 transfer client work on
+  Haiku. This is the backend the DeBeOS `aws_cli` hpkg now pins and defaults to.
 - **Branch `haiku/build`**: the minimal set of changes that let `awscrt` compile
   and import on Haiku, one commit per concern, each linking
   [Haiku-Graviton](https://github.com/felipedbene/Haiku-Graviton) issue #1190.
+  Its `crt/aws-c-io` pin (`haiku/event-loop`) builds but the CRT client does not
+  connect; `haiku/build-poll` supersedes it for the CRT path.
 - **`main`** tracks upstream, untouched.
 - Branched off upstream `awslabs/aws-crt-python`
   **`df2820b67f21289c34461d7bfb85cd195f280bc9`** (the fork's `main` HEAD).
@@ -22,27 +28,33 @@ aws-c-io fork (`felipedbene/aws-c-io`).
    Guard the `rt` library the same way OpenBSD already is.
 
 2. **`crt/aws-c-io` submodule** — repointed from `awslabs/aws-c-io` to
-   `felipedbene/aws-c-io` and pinned to branch `haiku/event-loop`
-   **`cfc028578616bed2280b62de0435f4b8a73bd8ed`**, which carries the Haiku
-   socket + event-loop build fixes (a CMake `Haiku` platform branch selecting
-   the kqueue backend, and skipping the per-socket `TCP_KEEPIDLE/INTVL/CNT`
-   tuning Haiku does not define). That fork is pinned off upstream aws-c-io
+   `felipedbene/aws-c-io`. On `haiku/build-poll` it is pinned to branch
+   `haiku/poll-event-loop`
+   **`c7ad2fe1baa0b0fae57cfe15e36b947c5d59b2a4`**, which adds a level-triggered
+   `source/haiku/poll_event_loop.c` backend, selects it from the CMake `Haiku`
+   platform branch (the kqueue backend is now behind
+   `-DAWS_HAIKU_USE_KQUEUE=ON`), and enables the POSIX socket implementation
+   under `AWS_ENABLE_POLL`. That fork is pinned off upstream aws-c-io
    `250131216fd52930cee06f15d52463ca96d017cd`, the exact submodule sha upstream
-   `main` vendored. Every other CRT submodule stays at its upstream pin.
+   `main` vendored. The earlier `haiku/event-loop`
+   (`cfc028578616bed2280b62de0435f4b8a73bd8ed`) kqueue backend built but did not
+   drive Haiku sockets; it is superseded. Every other CRT submodule stays at its
+   upstream pin.
 
 Nothing else in this repository differs from upstream:
-`git diff df2820b6..haiku/build`.
+`git diff df2820b6..haiku/build-poll`.
 
-## Status (Haiku-Graviton #1190)
+## Status (Haiku-Graviton #1190, #1203)
 
-`awscrt 1.0.0.dev0` **builds and imports** on DeBeOS arm64 from this branch. The
-CRT S3 transfer client does **not connect** on Haiku yet (awscrt's kqueue event
-loop never surfaces socket write-readiness; diagnosed in the `aws-c-io` fork's
-`HAIKU.md`). A `poll()`-based event-loop backend is the real fix and is tracked
-there. Until it lands, the DeBeOS `aws_cli` package defaults to
-`preferred_transfer_client=classic` (botocore/OS sockets), which uses none of
-this event loop and passes the full verb list. This fork's job is only to make
-`awscrt` **build**; the transfer-client fix is separate.
+`awscrt 1.0.0.dev0` **builds, imports, and drives the CRT S3 transfer client**
+on DeBeOS arm64 from `haiku/build-poll`. With the `poll()` event-loop backend
+pinned in via `crt/aws-c-io@haiku/poll-event-loop`, the CRT client connects
+(~0.013 s, vs the earlier 5 s kqueue timeout / `AWS_IO_SOCKET_NOT_CONNECTED`)
+and real `s3 cp` sha256 round-trips and `s3 sync` pass. The DeBeOS `aws_cli`
+package therefore **defaults to `preferred_transfer_client=crt`**; classic
+remains available as a documented fallback knob. The level-triggered poll
+backend removes the dependence on `EV_CLEAR`/`EV_RECEIPT`/`kevent.data` that
+defeated the kqueue backend.
 
 ## Build (on a DeBeOS arm64 box)
 
@@ -60,7 +72,7 @@ to dodge aws-lc's `-Werror=sign-compare` at `crypto/bio/dgram.c:271`:
 ```sh
 export HOME=/boot/home            # empty under SSM; must be set
 export CC=gcc CXX=g++ AWS_CRT_BUILD_USE_SYSTEM_LIBCRYPTO=1
-git clone --branch haiku/build --recurse-submodules \
+git clone --branch haiku/build-poll --recurse-submodules \
     https://github.com/felipedbene/aws-crt-python
 cd aws-crt-python
 python3.14 -m venv venv && . venv/bin/activate
@@ -75,7 +87,9 @@ python -c "import awscrt, awscrt.io; print('awscrt', awscrt.__version__)"
 ```
 
 A full `aws s3` A/B (CRT vs classic transfer client) needs aws-cli v2 built on
-the box against this `awscrt`; the classic path is the current working baseline.
+the box against this `awscrt`. With `haiku/build-poll` the CRT client is the
+faster path for small-file sets on Haiku and is the packaged default; classic
+remains a working fallback.
 
 ## Runtime note: the CA trust store
 
@@ -94,6 +108,6 @@ default.
 2. Cherry-pick the port commits: `git cherry-pick df2820b6..haiku/build`.
    Resolve the `setup.py` guard and the `crt/aws-c-io` pin per concern.
 3. If upstream moved its `crt/aws-c-io` submodule sha, rebase the
-   `felipedbene/aws-c-io` `haiku/event-loop` port onto the new upstream sha
+   `felipedbene/aws-c-io` `haiku/poll-event-loop` port onto the new upstream sha
    (see that fork's `HAIKU.md`) and update the pin here.
 4. Rebuild on a DeBeOS box; `cmake` lists anything new.
