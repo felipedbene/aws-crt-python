@@ -8,13 +8,21 @@ its CRT S3 transfer client. It runs on
 Same convention as the SSM agent fork (`felipedbene/amazon-ssm-agent`) and the
 aws-c-io fork (`felipedbene/aws-c-io`).
 
-- **Branch `haiku/build-poll-wakeups`** (current pin): `haiku/build-poll` with
+- **Branch `haiku/build-poll-cap-loops`** (tag `v0.38.3-haiku.1`, current
+  pin): `haiku/build-poll-wakeups` with the `crt/aws-c-io` submodule advanced
+  from `haiku/poll-reduce-wakeups` (`be485e4`) to `haiku/poll-cap-loops`
+  (`3671cfa`, tag `v1.1.4-haiku.1`), which caps the default event-loop count at
+  16 per group on Haiku so a many-CPU box does not run out of fds under the 256
+  default `RLIMIT_NOFILE` (Haiku-Graviton #1301). The only difference from
+  `haiku/build-poll-wakeups` is the `crt/aws-c-io` submodule sha.
+- **Branch `haiku/build-poll-wakeups`**: `haiku/build-poll` with
   the `crt/aws-c-io` submodule advanced from `haiku/poll-event-loop`
   (`c7ad2fe`) to `haiku/poll-reduce-wakeups` (`be485e4`), which drops idle
   `POLLOUT` interest on the level-triggered poll() backend so a download no
   longer busy-spins the event loop. This is the backend the DeBeOS `aws_cli`
-  hpkg `2.44.0-3` pins and defaults to (Haiku-Graviton #1203). The only
-  difference from `haiku/build-poll` is the `crt/aws-c-io` submodule sha.
+  hpkg `2.44.0-3` to `-5` pin (Haiku-Graviton #1203); left in place because
+  those shipped hpkgs reference it. The only difference from
+  `haiku/build-poll` is the `crt/aws-c-io` submodule sha.
 - **Branch `haiku/build-poll`**: everything on `haiku/build`, with
   the `crt/aws-c-io` submodule advanced to the `poll()` event-loop backend
   (`haiku/poll-event-loop`, `c7ad2fe`), which makes the CRT S3 transfer client
